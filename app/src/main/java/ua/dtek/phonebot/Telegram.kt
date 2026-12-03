@@ -13,16 +13,16 @@ class Telegram(private val token: String) {
 
     companion object {
         const val STATUS = "💡"
-        const val WEEK = "🗓"
+        const val OLD_WEEK = "🗓" // кнопки прежней версии — понимаем их как обычный статус
         const val ALL = "📋 Все адреса"
 
-        /** Кнопки под чатом: «💡 Название» и «🗓 Название» на каждый адрес, плюс «Все адреса». */
+        /** Кнопки под чатом: «💡 Название» на каждый адрес (по две в ряд), плюс «Все адреса». */
         fun keyboard(names: List<String>): JSONObject {
             val rows = JSONArray()
-            names.forEach { n ->
-                rows.put(JSONArray()
-                    .put(JSONObject().put("text", "$STATUS $n"))
-                    .put(JSONObject().put("text", "$WEEK $n")))
+            names.chunked(2).forEach { pair ->
+                val row = JSONArray()
+                pair.forEach { n -> row.put(JSONObject().put("text", "$STATUS $n")) }
+                rows.put(row)
             }
             if (names.size > 1) rows.put(JSONArray().put(JSONObject().put("text", ALL)))
             return JSONObject().put("keyboard", rows)

@@ -10,7 +10,7 @@ data class Address(val name: String, val city: String, val street: String, val h
     fun toJson(): JSONObject = JSONObject()
         .put("name", name).put("city", city).put("street", street).put("house", house)
 
-    /** Конфигурация для assets/dtek.js; kind = "status" или "week". */
+    /** Конфигурация для assets/dtek.js. */
     fun dtekConfig(kind: String): JSONObject = toJson().put("kind", kind)
 
     companion object {

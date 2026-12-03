@@ -129,7 +129,7 @@ class BotService : Service() {
         try { Thread.sleep(ms) } catch (_: InterruptedException) { running = false }
     }
 
-    /** Разбор команды: «💡 Дом», «🗓 Дом», «📋 Все адреса» или просто название адреса. */
+    /** Разбор команды: «💡 Дом», «📋 Все адреса» или просто название адреса. */
     private fun handle(tg: Telegram, chat: String, raw: String) {
         val addrs = Prefs.addresses(this)
         tg.buttons = addrs.map { it.name }
@@ -138,8 +138,7 @@ class BotService : Service() {
             return
         }
         val text = raw.trim()
-        val week = text.startsWith(Telegram.WEEK)
-        val name = text.removePrefix(Telegram.WEEK).removePrefix(Telegram.STATUS).trim()
+        val name = text.removePrefix(Telegram.OLD_WEEK).removePrefix(Telegram.STATUS).trim()
         val targets: List<Address> = when {
             text == Telegram.ALL || name.equals("все", true) || name.equals("все адреса", true) -> addrs
             else -> addrs.filter { it.name.equals(name, ignoreCase = true) }
@@ -160,7 +159,7 @@ class BotService : Service() {
         try {
             tg.send(chat, "⏳ Проверяю сайт ДТЕК…")
             for (a in chosen) {
-                val (ok, result) = fetch(a, if (week) "week" else "status")
+                val (ok, result) = fetch(a, "status")
                 if (ok) tg.send(chat, result)
                 else tg.send(chat, "⚠️ ${esc(a.name)}: не удалось получить данные с сайта ДТЕК — " +
                     esc(result.ifEmpty { "нет ответа" }))

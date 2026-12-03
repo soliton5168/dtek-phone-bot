@@ -142,40 +142,22 @@
     const label = g => esc(names[g] || g);
     const title = cfg.name ? '<b>' + esc(cfg.name) + '</b> — ' : '';
 
-    let text;
-    if (cfg.kind === 'week') {
-      const days = (preset && preset.days) || {};
-      text = groups.map(g => {
-        const week = ((preset && preset.data) || {})[g] || {};
-        const lines = ['🗓 ' + title + '<b>недельный график, ' + label(g) + '</b>'];
-        Object.keys(week).sort((x, y) => x - y).forEach(d => {
-          const [off, maybe] = intervals(week[d]);
-          let s = off.join(', ') || 'нет';
-          if (maybe.length) s += ' (возможно: ' + maybe.join(', ') + ')';
-          lines.push(esc(days[d] || d) + ': ' + s);
-        });
-        return lines.join('\n');
-      }).join('\n\n') || (title + 'очередь для этого адреса на сайте не указана.');
-      if (problem) text = '⚠️ ' + esc(problem) + '\n\n' + text;
-    } else {
-      const parts = [title + '<b>ДТЕК Дніпровські ЕМ — текущее состояние</b>'];
-      parts.push('📍 ' + esc(cfg.city) + ', ' + esc(cfg.street) + ', ' + esc(cfg.house));
-      if (problem) parts.push('⚠️ ' + esc(problem));
-      notices.forEach(n => parts.push('📢 ' + esc(n)));
-      if (outage) parts.push(fmtOutage(outage, msgs, upd));
-      groups.forEach(g => {
-        const lines = ['<b>' + label(g) + '</b>'];
-        Object.keys((fact && fact.data) || {}).sort().forEach(ts => {
-          const day = fact.data[ts][g];
-          if (day) lines.push('<u>' + dayLabel(ts) + '</u>\n' + fmtDay(day));
-        });
-        parts.push(lines.join('\n'));
+    const parts = [title + '<b>ДТЕК Дніпровські ЕМ — текущее состояние</b>'];
+    parts.push('📍 ' + esc(cfg.city) + ', ' + esc(cfg.street) + ', ' + esc(cfg.house));
+    if (problem) parts.push('⚠️ ' + esc(problem));
+    notices.forEach(n => parts.push('📢 ' + esc(n)));
+    if (outage) parts.push(fmtOutage(outage, msgs, upd));
+    groups.forEach(g => {
+      const lines = ['<b>' + label(g) + '</b>'];
+      Object.keys((fact && fact.data) || {}).sort().forEach(ts => {
+        const day = fact.data[ts][g];
+        if (day) lines.push('<u>' + dayLabel(ts) + '</u>\n' + fmtDay(day));
       });
-      if (fact && fact.update) parts.push('<i>Обновлено на сайте: ' + esc(fact.update) + '</i>');
-      parts.push(URL);
-      text = parts.join('\n\n');
-    }
-    done({ok: true, text});
+      parts.push(lines.join('\n'));
+    });
+    if (fact && fact.update) parts.push('<i>Обновлено на сайте: ' + esc(fact.update) + '</i>');
+    parts.push(URL);
+    done({ok: true, text: parts.join('\n\n')});
   }
 
   window.__dtekRun = function (cfg) {
