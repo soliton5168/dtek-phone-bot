@@ -13,6 +13,7 @@
         android:label="ДТЕК бот"
         android:icon="@drawable/ic_bolt"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:supportsRtl="false">
 
         <activity

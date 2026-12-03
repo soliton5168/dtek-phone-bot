@@ -103,7 +103,8 @@ class MainActivity : Activity() {
 
     private fun edit(value: String, hint: String, secret: Boolean = false) = EditText(this).apply {
         setText(value); this.hint = hint; isSingleLine = true
-        inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        // Токен показывается точками: его не видно на экране и в списке недавних приложений.
+        inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                     else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     }
 

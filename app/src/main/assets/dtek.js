@@ -1,8 +1,10 @@
 // Выполняется внутри страницы https://www.dtek-dnem.com.ua/ua/shutdowns (WebView приложения).
 // Читает объявления, отключение по адресу и графики очередей, формирует текст для Telegram
-// и возвращает его в приложение через DtekBridge.onResult(json).
+// и кладёт его (JSON) в window[cfg.key] — имя переменной случайное, его знает только приложение,
+// которое само забирает результат. Моста из страницы в приложение нет.
 (function () {
   const URL = 'https://www.dtek-dnem.com.ua/ua/shutdowns';
+  let resultKey = '__dtekResult';
 
   const esc = s => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -17,7 +19,7 @@
     return keys.find(k => k === want) || keys.find(k => norm(k) === w) || null;
   };
 
-  function done(obj) { DtekBridge.onResult(JSON.stringify(obj)); }
+  function done(obj) { window[resultKey] = JSON.stringify(obj); }
 
   async function waitReady() {
     for (let i = 0; i < 60; i++) {
@@ -161,6 +163,7 @@
   }
 
   window.__dtekRun = function (cfg) {
+    if (cfg && cfg.key) resultKey = cfg.key;
     run(cfg).catch(e => done({ok: false, error: String(e && e.message || e)}));
   };
 })();

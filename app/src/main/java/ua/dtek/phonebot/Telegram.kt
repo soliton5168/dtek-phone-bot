@@ -28,6 +28,32 @@ class Telegram(private val token: String) {
             return JSONObject().put("keyboard", rows)
                 .put("resize_keyboard", true).put("is_persistent", true)
         }
+
+        /**
+         * Делит длинный текст на сообщения до [limit] символов (у Telegram предел 4096).
+         * Режет между абзацами, затем между строками — чтобы не разорвать HTML-теги.
+         */
+        fun split(text: String, limit: Int = 4000): List<String> {
+            val blocks = text.split("\n\n").flatMap { b ->
+                if (b.length <= limit) listOf(b)
+                else pack(b.split("\n").flatMap { it.chunked(limit) }, "\n", limit)
+            }
+            return pack(blocks, "\n\n", limit).filter { it.isNotBlank() }
+        }
+
+        private fun pack(items: List<String>, sep: String, limit: Int): List<String> {
+            val out = mutableListOf<String>()
+            val cur = StringBuilder()
+            for (item in items) {
+                if (cur.isNotEmpty() && cur.length + sep.length + item.length > limit) {
+                    out.add(cur.toString()); cur.setLength(0)
+                }
+                if (cur.isNotEmpty()) cur.append(sep)
+                cur.append(item)
+            }
+            if (cur.isNotEmpty()) out.add(cur.toString())
+            return out
+        }
     }
 
     /** Названия адресов для кнопок; задаются перед отправкой сообщений. */
@@ -53,16 +79,13 @@ class Telegram(private val token: String) {
     }
 
     fun send(chatId: String, text: String) {
-        var i = 0
-        while (i < text.length) {
-            val part = text.substring(i, minOf(text.length, i + 4000))
+        for (part in split(text)) {
             call("sendMessage", JSONObject()
                 .put("chat_id", chatId)
                 .put("text", part)
                 .put("parse_mode", "HTML")
                 .put("disable_web_page_preview", true)
                 .put("reply_markup", keyboard(buttons)))
-            i += 4000
         }
     }
 
