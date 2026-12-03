@@ -26,6 +26,7 @@ object Prefs {
     const val ADDRESSES = "addresses"
     const val ENABLED = "enabled"
     const val STATUS = "status"
+    const val LAST_OK = "last_ok" // время последнего успешного обмена с Telegram (мс)
 
     fun of(ctx: Context): SharedPreferences =
         ctx.applicationContext.getSharedPreferences("dtek_bot", Context.MODE_PRIVATE)

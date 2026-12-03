@@ -26,20 +26,44 @@ class BotService : Service() {
         private const val CHANNEL = "bot"
         private const val NOTIF_ID = 1
         private const val MAX_AGE_SEC = 300 // старые сообщения (телефон был выключен) не обрабатываем
+        private const val STALE_MS = 4 * 60_000L // рабочий поток молчит дольше — считаем зависшим
 
+        /** Запущенный сервис (в этом процессе) или null, если система его остановила. */
+        @Volatile var instance: BotService? = null
+            private set
+
+        /** Последний признак жизни рабочего потока. */
+        @Volatile private var beat = 0L
+
+        /** Включить бота и запустить сервис (по кнопке в приложении). */
         fun start(ctx: Context) {
             Prefs.of(ctx).edit().putBoolean(Prefs.ENABLED, true).apply()
-            val i = Intent(ctx, BotService::class.java)
-            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+            Watchdog.schedule(ctx)
+            ensure(ctx)
+        }
+
+        /** Убедиться, что сервис запущен и рабочий поток жив; если нет — запустить заново. */
+        fun ensure(ctx: Context) {
+            Watchdog.schedule(ctx)
+            val s = instance
+            if (s != null) { s.ensureWorker(); return }
+            try {
+                ctx.startForegroundService(Intent(ctx, BotService::class.java))
+            } catch (e: Exception) {
+                // Android не всегда разрешает запуск из фона — тогда поможет открыть приложение.
+                Prefs.setStatus(ctx, "система не дала запуститься в фоне (${e.javaClass.simpleName})")
+            }
         }
 
         fun stop(ctx: Context) {
             Prefs.of(ctx).edit().putBoolean(Prefs.ENABLED, false).apply()
+            Watchdog.cancel(ctx)
             ctx.stopService(Intent(ctx, BotService::class.java))
         }
     }
 
     @Volatile private var running = false
+    @Volatile private var generation = 0
     private var worker: Thread? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -51,11 +75,18 @@ class BotService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Работа бота", NotificationManager.IMPORTANCE_LOW))
         val notif = notification("Ждёт команды в Telegram")
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notif)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        } catch (e: Exception) {
+            Prefs.setStatus(this, "система не дала запуститься в фоне (${e.javaClass.simpleName})")
+            stopSelf()
+            return
         }
+        instance = this
     }
 
     private fun notification(text: String): Notification {
@@ -75,33 +106,54 @@ class BotService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (worker?.isAlive != true) {
-            running = true
-            worker = Thread({ loop() }, "telegram-poll").also { it.start() }
-        }
+        if (instance !== this) return START_NOT_STICKY // не удалось стать фоновым сервисом
+        ensureWorker()
         return START_STICKY
     }
 
+    /** Запускает рабочий поток, если его нет, он завершился или завис. */
+    @Synchronized
+    fun ensureWorker() {
+        val w = worker
+        if (w != null && w.isAlive && System.currentTimeMillis() - beat < STALE_MS) return
+        w?.interrupt()
+        running = true
+        beat = System.currentTimeMillis()
+        val gen = ++generation
+        worker = Thread({ loop(gen) }, "telegram-poll").also { it.start() }
+    }
+
     override fun onDestroy() {
+        if (instance === this) instance = null
         running = false
+        generation++
         worker?.interrupt()
         super.onDestroy()
     }
 
-    private fun loop() {
-        val token = Prefs.s(this, Prefs.TOKEN)
-        val chat = Prefs.s(this, Prefs.CHAT)
-        if (token.isEmpty() || chat.isEmpty()) {
-            Prefs.setStatus(this, "не заданы токен бота или chat_id")
-            stopSelf()
-            return
-        }
-        val tg = Telegram(token)
+    private fun alive(gen: Int) = running && gen == generation
+
+    private fun loop(gen: Int) {
         var offset: Long? = null
+        var first = true
         Prefs.setStatus(this, "бот запущен, ждёт команды")
-        while (running) {
+        while (alive(gen)) {
+            beat = System.currentTimeMillis()
+            // Настройки читаем каждый раз: после «Сохранить» перезапуск не нужен.
+            val token = Prefs.s(this, Prefs.TOKEN)
+            val chat = Prefs.s(this, Prefs.CHAT)
+            if (token.isEmpty() || chat.isEmpty()) {
+                Prefs.setStatus(this, "не заданы токен бота или chat_id")
+                sleep(15_000)
+                continue
+            }
             try {
-                val ups = tg.updates(offset, 50)
+                val tg = Telegram(token)
+                // Первый запрос короткий — чтобы сразу появилась связь и забрались ждущие команды.
+                val ups = tg.updates(offset, if (first) 0 else 50)
+                first = false
+                if (!alive(gen)) break
+                Prefs.of(this).edit().putLong(Prefs.LAST_OK, System.currentTimeMillis()).apply()
                 for (i in 0 until ups.length()) {
                     val u = ups.getJSONObject(i)
                     offset = u.getLong("update_id") + 1
@@ -114,11 +166,13 @@ class BotService : Service() {
                 }
             } catch (e: TelegramException) {
                 // 409: в этот момент сообщения бота читает другая программа — пробуем снова.
-                if (e.code != 409) Prefs.setStatus(this, "ошибка Telegram ${e.code}")
+                if (e.code == 401) Prefs.setStatus(this, "Telegram не принял токен бота (401)")
+                else if (e.code != 409) Prefs.setStatus(this, "ошибка Telegram ${e.code}")
                 sleep(if (e.code == 409) 2_000 else 15_000)
             } catch (e: InterruptedException) {
                 break
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Любая ошибка — не повод останавливаться: ждём и пробуем снова.
                 Prefs.setStatus(this, "нет связи: ${e.javaClass.simpleName}")
                 sleep(15_000)
             }
@@ -126,7 +180,7 @@ class BotService : Service() {
     }
 
     private fun sleep(ms: Long) {
-        try { Thread.sleep(ms) } catch (_: InterruptedException) { running = false }
+        try { Thread.sleep(ms) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
     }
 
     /** Разбор команды: «💡 Дом», «📋 Все адреса» или просто название адреса. */
@@ -159,6 +213,7 @@ class BotService : Service() {
         try {
             tg.send(chat, "⏳ Проверяю сайт ДТЕК…")
             for (a in chosen) {
+                beat = System.currentTimeMillis()
                 val (ok, result) = fetch(a, "status")
                 if (ok) tg.send(chat, result)
                 else tg.send(chat, "⚠️ ${esc(a.name)}: не удалось получить данные с сайта ДТЕК — " +

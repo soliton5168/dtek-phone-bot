@@ -34,6 +34,11 @@
                 android:value="Ответы Telegram-бота на команды пользователя" />
         </service>
 
+        <service
+            android:name=".Watchdog"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

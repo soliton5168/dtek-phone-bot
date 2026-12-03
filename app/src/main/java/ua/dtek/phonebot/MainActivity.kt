@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Html
@@ -62,7 +64,11 @@ class MainActivity : Activity() {
 
         root.addView(label("").also { it.setPadding(0, pad / 2, 0, 0) })
         root.addView(button("💾 Сохранить и запустить бота") { saveAndStart() })
-        root.addView(button("⏹ Остановить бота") { BotService.stop(this); Prefs.setStatus(this, "бот остановлен"); refresh() })
+        root.addView(button("⏹ Остановить бота") {
+            BotService.stop(this)
+            Prefs.of(this).edit().remove(Prefs.LAST_OK).apply()
+            Prefs.setStatus(this, "бот остановлен"); refresh()
+        })
         root.addView(button("🔋 Разрешить работу в фоне (отключить экономию батареи)") { askBattery() })
 
         result = TextView(this).apply { setPadding(0, pad, 0, pad); setTextIsSelectable(true) }
@@ -72,9 +78,21 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    private val ui = Handler(Looper.getMainLooper())
+    private val ticker = object : Runnable {
+        override fun run() { refresh(); ui.postDelayed(this, 2_000) }
+    }
+
     override fun onResume() {
         super.onResume()
-        refresh()
+        // Открыли приложение — заодно поднимаем бота, если система его остановила.
+        if (Prefs.of(this).getBoolean(Prefs.ENABLED, false)) BotService.ensure(this)
+        ui.post(ticker)
+    }
+
+    override fun onPause() {
+        ui.removeCallbacks(ticker)
+        super.onPause()
     }
 
     // ---------- элементы экрана ----------
@@ -144,8 +162,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-        // Перезапуск сервиса, чтобы он подхватил новые настройки.
-        stopService(Intent(this, BotService::class.java))
+        // Сервис сам перечитывает настройки; если он остановлен или завис — запустится заново.
         BotService.start(this)
         // Сообщение в бот с обновлёнными кнопками адресов.
         val names = Prefs.addresses(this).map { it.name }
@@ -162,10 +179,25 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    /** Состояние бота на самом деле: запущен ли сервис и когда последний раз была связь с Telegram. */
     private fun refresh() {
-        val on = Prefs.of(this).getBoolean(Prefs.ENABLED, false)
+        val p = Prefs.of(this)
+        val on = p.getBoolean(Prefs.ENABLED, false)
+        val lastOk = p.getLong(Prefs.LAST_OK, 0L)
+        val ago = System.currentTimeMillis() - lastOk
+        val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(lastOk))
+        val head = when {
+            !on -> "⚪ Бот выключен"
+            BotService.instance == null -> "🔴 Бот не запущен — нажмите «Сохранить и запустить бота»"
+            ago < 2 * 60_000L -> "🟢 Бот работает, связь с Telegram есть"
+            lastOk == 0L -> "🟡 Бот подключается к Telegram…"
+            else -> "🟠 Нет связи с Telegram с $time — проверьте интернет"
+        }
+        val pm = getSystemService(PowerManager::class.java)
+        val battery = if (pm.isIgnoringBatteryOptimizations(packageName)) ""
+                      else "\n⚠️ Работа в фоне не разрешена — нажмите кнопку «🔋 Разрешить работу в фоне»"
         val st = Prefs.s(this, Prefs.STATUS)
-        status.text = (if (on) "🟢 Бот включён" else "⚪ Бот выключен") + (if (st.isNotEmpty()) "\n$st" else "")
+        status.text = head + battery + (if (st.isNotEmpty()) "\n$st" else "")
     }
 
     private fun detectChat() {
